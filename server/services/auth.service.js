@@ -1,11 +1,11 @@
-import { supabase, supabaseAdmin } from "../configs/supabase.config.js";
+import { supabase, supabaseAdmin, createAuthClient } from "../configs/supabase.config.js";
 import prisma from "../configs/prisma.js";
 
 // ─── Register (email + password) ──────────────────────────────────────────────
 
 export const registerUser = async ({ fullName, email, password }) => {
   // Register with Supabase Auth
-  const { data, error } = await supabase.auth.signUp({
+  const { data, error } = await createAuthClient().auth.signUp({
     email,
     password,
     options: {
@@ -49,7 +49,7 @@ export const registerUser = async ({ fullName, email, password }) => {
 // ─── Login (email + password) ─────────────────────────────────────────────────
 
 export const loginUser = async ({ email, password }) => {
-  const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+  const { data, error } = await createAuthClient().auth.signInWithPassword({ email, password });
 
   if (error) {
     if (error.message.includes("Invalid login credentials")) {
@@ -89,10 +89,11 @@ export const loginUser = async ({ email, password }) => {
 // Frontend redirects user to this URL; Supabase handles the OAuth flow.
 
 export const getGoogleOAuthUrl = async (customRedirect) => {
-  const redirectTo =
-    customRedirect ||
-    process.env.GOOGLE_REDIRECT_URL ||
-    "http://localhost:5173/auth/callback";
+  const redirectTo = customRedirect || process.env.GOOGLE_REDIRECT_URL || "http://localhost:5173/auth/callback";
+  const allowed = [process.env.CLIENT_URL, process.env.FRONTEND_URL, "https://ai-powered-personalized-learning-pa-lilac.vercel.app",
+    ...(process.env.NODE_ENV !== "production" ? ["http://localhost:5173", "http://localhost:3000"] : [])].filter(Boolean);
+  const redirect = new URL(redirectTo);
+  if (!allowed.includes(redirect.origin) || redirect.pathname !== "/auth/callback") throw new Error("Invalid OAuth redirect");
 
   const { data, error } = await supabase.auth.signInWithOAuth({
     provider: "google",
@@ -179,3 +180,9 @@ export const changePassword = async ({ userId, newPassword }) => {
 
   if (error) throw new Error(error.message);
 };
+
+export async function refreshSession(refreshToken) {
+  const { data, error } = await createAuthClient().auth.refreshSession({ refresh_token: refreshToken });
+  if (error || !data.session) throw new Error("Invalid or expired refresh token");
+  return data.session;
+}

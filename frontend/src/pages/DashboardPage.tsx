@@ -61,14 +61,14 @@ export default function DashboardPage() {
   // ─── Live Data Fetching & Sync ────────────────────────────────────────────────
 
   const loadData = useCallback(async (showFullLoader = false) => {
-    if (showFullLoader) setIsLoading(true);
-    else setIsRefreshing(true);
+    // Initial loading state is set at mount; refresh controls set their own indicator.
+    if (!showFullLoader) setIsRefreshing(true);
 
     try {
       const fullData = await fetchLiveDashboardData();
       setData(fullData);
       setErrorMessage(null);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error("Dashboard live fetch failed:", err);
       setErrorMessage("Could not sync live learning metrics. Using cached progress.");
     } finally {
@@ -78,7 +78,7 @@ export default function DashboardPage() {
   }, []);
 
   useEffect(() => {
-    loadData(true);
+    fetchLiveDashboardData().then(setData).catch(() => setErrorMessage("Unable to load learning paths.")).finally(() => setIsLoading(false));
     const unsubscribe = subscribeToProgressUpdates(() => {
       loadData(false);
     });
@@ -113,13 +113,15 @@ export default function DashboardPage() {
         await conversationsApi.delete(pathId);
       }
     } catch (err) {
-      console.warn("Remote delete failed, clearing local record:", err);
+      console.warn("Remote delete failed:", err);
+      setErrorMessage("Unable to delete the learning path. Please retry.");
+      return;
     }
 
     const storedLocal = localStorage.getItem("local_conversations");
     if (storedLocal) {
       const list = JSON.parse(storedLocal);
-      const filtered = list.filter((c: any) => c.id !== pathId);
+      const filtered = list.filter((c: { id: string }) => c.id !== pathId);
       localStorage.setItem("local_conversations", JSON.stringify(filtered));
     }
     localStorage.removeItem(`roadmap_${pathId}`);
@@ -150,7 +152,7 @@ export default function DashboardPage() {
 
       return matchesSearch && matchesStatus;
     });
-  }, [data?.learningPaths, debouncedSearch, statusFilter]);
+  }, [data, debouncedSearch, statusFilter]);
 
   // Live calculated summary across all active paths
   const liveStatsSummary = useMemo(() => {
@@ -238,7 +240,7 @@ export default function DashboardPage() {
     }
     const first = user.fullName.trim().split(/\s+/)[0];
     return first || "Learner";
-  }, [user?.fullName]);
+  }, [user]);
 
   // ─── Render ───────────────────────────────────────────────────────────────────
 

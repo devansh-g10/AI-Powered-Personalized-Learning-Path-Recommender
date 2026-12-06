@@ -50,11 +50,12 @@ export default function AuthCallbackPage() {
           return;
         }
 
+        window.history.replaceState(null, "", window.location.pathname);
         await handleGoogleCallback(accessToken, refreshToken || "");
         navigate("/dashboard", { replace: true });
-      } catch (err: any) {
+      } catch (err: unknown) {
         console.error("Authentication callback processing failed:", err);
-        setError(err.message || "Failed to complete authentication. Please try again.");
+        setError((err instanceof Error ? err.message : "") || "Failed to complete authentication. Please try again.");
       }
     };
 

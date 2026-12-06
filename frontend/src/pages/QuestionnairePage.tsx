@@ -44,7 +44,7 @@ const popularGoalPresets = [
 
 export default function QuestionnairePage() {
   const { id: routeConvId } = useParams<{ id: string }>();
-  const conversationId = routeConvId || `conv-${Date.now()}`;
+  const conversationId = routeConvId || "new";
   const navigate = useNavigate();
 
   const [step, setStep] = useState(1);
@@ -92,129 +92,6 @@ export default function QuestionnairePage() {
     }
   };
 
-  const generateOfflineCustomRoadmap = () => {
-    const goalTitle = learningGoal.trim() || "Full-Stack Development Roadmap";
-    return {
-      objective: goalTitle,
-      currentAssessment: `Custom learning journey tailored for ${currentLevel} level focusing on ${depthPreference} depth (${weeklyHours} hours/week).`,
-      totalEstimatedWeeks: Math.ceil(40 / Math.max(1, weeklyHours / 4)),
-      phases: [
-        {
-          phaseId: "phase-1",
-          title: "Foundation & Core Fundamentals",
-          description: `Master fundamental building blocks and syntax related to ${goalTitle}.`,
-          estimatedWeeks: 3,
-          topics: [
-            {
-              topicId: "topic-001",
-              title: `${goalTitle.split(" ")[0]} Architecture & Syntax`,
-              description: "Core concepts, language paradigms, and environment configuration.",
-              completed: true,
-            },
-            {
-              topicId: "topic-002",
-              title: "Modern Workflows & Tooling",
-              description: "Version control, package managers, and development best practices.",
-              completed: true,
-            },
-            {
-              topicId: "topic-003",
-              title: "Hands-on Practical Foundations",
-              description: "Essential patterns and practical coding exercises.",
-              completed: false,
-            },
-          ],
-        },
-        {
-          phaseId: "phase-2",
-          title: "Core Frameworks & State Architecture",
-          description: "Building production-grade components, data flow, and modern integrations.",
-          estimatedWeeks: 4,
-          topics: [
-            {
-              topicId: "topic-004",
-              title: "Component & Data Architecture",
-              description: "State synchronization, asynchronous operations, and lifecycle management.",
-              completed: false,
-            },
-            {
-              topicId: "topic-005",
-              title: "API Client & Data Fetching",
-              description: "RESTful & GraphQL endpoints, error boundaries, and optimistic mutations.",
-              completed: false,
-            },
-            {
-              topicId: "topic-006",
-              title: "Performance Optimization",
-              description: "Memory optimization, caching strategies, and code splitting.",
-              completed: false,
-            },
-          ],
-        },
-        {
-          phaseId: "phase-3",
-          title: "Advanced Engineering & Testing",
-          description: "End-to-end testing, security guards, type safety, and robust architecture.",
-          estimatedWeeks: 4,
-          topics: [
-            {
-              topicId: "topic-007",
-              title: "Comprehensive Automated Testing",
-              description: "Unit tests, integration suites, and CI/CD quality gates.",
-              completed: false,
-            },
-            {
-              topicId: "topic-008",
-              title: "Security & Auth Patterns",
-              description: "Session management, JWT authentication, and token refresh rotations.",
-              completed: false,
-            },
-          ],
-        },
-        {
-          phaseId: "phase-4",
-          title: "Portfolio Capstone Projects",
-          description: targetOutcome || "Build 3 portfolio-grade real-world applications.",
-          estimatedWeeks: 3,
-          topics: [
-            {
-              topicId: "topic-009",
-              title: "Real-time Production Application",
-              description: "Full-stack deployment with live database and user authentication.",
-              completed: false,
-            },
-            {
-              topicId: "topic-010",
-              title: "Scalable Distributed System Demo",
-              description: "Microservice or caching pipeline demonstrating senior engineering depth.",
-              completed: false,
-            },
-          ],
-        },
-        {
-          phaseId: "phase-5",
-          title: "Career & Interview Mastery",
-          description: "System design interviews, algorithm challenges, and technical portfolio review.",
-          estimatedWeeks: 2,
-          topics: [
-            {
-              topicId: "topic-011",
-              title: "System Design Deep Dive",
-              description: "Architectural trade-offs, scalability, and technical communication.",
-              completed: false,
-            },
-            {
-              topicId: "topic-012",
-              title: "Live Technical Interview Prep",
-              description: "Mock coding sessions, behavioral alignment, and portfolio walk-through.",
-              completed: false,
-            },
-          ],
-        },
-      ],
-    };
-  };
-
   const handleSubmit = async () => {
     if (!learningGoal.trim()) {
       setError("Please specify your learning goal.");
@@ -239,61 +116,29 @@ export default function QuestionnairePage() {
       preferences,
     };
 
-    let activeConvId = conversationId;
-    if (!activeConvId || activeConvId === "new" || activeConvId.startsWith("conv-")) {
-      try {
-        const { data: convData } = await conversationsApi.create(learningGoal.trim() || "My Learning Path");
-        if (convData?.conversation?.id) {
-          activeConvId = convData.conversation.id;
-        }
-      } catch (convErr) {
-        console.warn("Could not create remote conversation, using fallback ID", convErr);
-      }
-    }
-
-    // Save context locally
-    localStorage.setItem(`context_${activeConvId}`, JSON.stringify(contextPayload));
-
-    let roadmapResult: any = null;
-
     try {
+      let activeConvId = conversationId;
+      if (!activeConvId || activeConvId === "new" || activeConvId.startsWith("conv-")) {
+        const { data } = await conversationsApi.create(learningGoal.trim());
+        activeConvId = data.conversation.id;
+        // Preserve the server ID if AI generation fails and the user retries.
+        navigate('/conversations/' + activeConvId + '/questionnaire', { replace: true });
+      }
       await contextApi.save(activeConvId, contextPayload);
       setStatusMessage("AI is designing your custom learning roadmap...");
       const { data } = await roadmapApi.generate(activeConvId);
-      if (data?.roadmap) {
-        roadmapResult = data.roadmap.rawJson || data.roadmap;
-        localStorage.setItem(`roadmap_${activeConvId}`, JSON.stringify(roadmapResult));
-      }
-    } catch {
-      // Offline fallback: generate structured custom roadmap
-      roadmapResult = generateOfflineCustomRoadmap();
-      localStorage.setItem(`roadmap_${activeConvId}`, JSON.stringify(roadmapResult));
+      if (!data?.roadmap) throw new Error("No roadmap returned. Please retry.");
+      localStorage.setItem('context_' + activeConvId, JSON.stringify(contextPayload));
+      localStorage.setItem('roadmap_' + activeConvId, JSON.stringify(data.roadmap.rawJson || data.roadmap));
+      dispatchProgressUpdate({ action: "learning_path_created", pathId: activeConvId });
+      navigate('/conversations/' + activeConvId + '/roadmap');
+    } catch (err: unknown) {
+      const failure = err as { response?: { data?: { message?: string } }; message?: string };
+      setError(failure.response?.data?.message || failure.message || "Unable to generate roadmap. Please try again.");
+    } finally {
+      setIsSubmitting(false);
+      setStatusMessage("");
     }
-
-    // Always ensure local conversation record exists for immediate dashboard sync
-    const category = targetOutcome?.includes("Job") ? "Career Path" : targetOutcome?.includes("Agent") || learningGoal?.toLowerCase().includes("ai") ? "AI & Full-Stack" : "Custom Path";
-    const existingList = JSON.parse(localStorage.getItem("local_conversations") || "[]").filter((c: any) => c.id !== activeConvId);
-    const newConv = {
-      id: activeConvId,
-      title: learningGoal.trim() || "My Learning Path",
-      status: "ACTIVE",
-      createdAt: new Date().toISOString(),
-      progress: 0,
-      category,
-      learningContext: contextPayload,
-      roadmap: roadmapResult,
-    };
-    localStorage.setItem("local_conversations", JSON.stringify([newConv, ...existingList]));
-
-    dispatchProgressUpdate({
-      action: "learning_path_created",
-      pathId: activeConvId,
-    });
-
-    // Navigate to the newly crafted roadmap
-    setTimeout(() => {
-      navigate(`/conversations/${activeConvId}/roadmap`);
-    }, 400);
   };
 
   return (

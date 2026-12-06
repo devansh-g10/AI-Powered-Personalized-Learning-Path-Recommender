@@ -1,3 +1,5 @@
+import { saveMessages, touchConversation } from "./conversation.service.js";
+import { invalidateConversationCache } from "./cache.service.js";
 import { getPersistenceQueue } from "../configs/bullmq.js";
 import { randomUUID } from "crypto";
 
@@ -15,6 +17,7 @@ import { randomUUID } from "crypto";
  * @param {object|null} jobData.roadmapUpdate - Optional: updated roadmap + changesSummary
  */
 export async function enqueuePersistenceJob(jobData) {
+  if (process.env.PERSISTENCE_MODE !== "queue") return persistDirectly(jobData);
   try {
     const queue = getPersistenceQueue();
 
@@ -35,7 +38,7 @@ export async function enqueuePersistenceJob(jobData) {
     // Queue failure is logged but non-fatal — we've already returned the AI response to the user.
     // The message may be lost if both queue and DB are unavailable, but this is an edge case.
     console.error("⚠️  Failed to enqueue persistence job:", err.message);
-    return null;
+    return persistDirectly(jobData);
   }
 }
 
@@ -48,4 +51,11 @@ export function createMessageIds() {
     humanMessageId: randomUUID(),
     aiMessageId: randomUUID(),
   };
+}
+
+async function persistDirectly({ conversationId, humanMessage, aiMessage }) {
+  await saveMessages(conversationId, [{ ...humanMessage, role: "HUMAN" }, { ...aiMessage, role: "AI" }]);
+  await touchConversation(conversationId);
+  await invalidateConversationCache(conversationId);
+  return humanMessage.id;
 }

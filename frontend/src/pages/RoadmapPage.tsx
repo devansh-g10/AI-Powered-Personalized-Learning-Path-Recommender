@@ -1,3 +1,4 @@
+import { toast } from "sonner";
 import { useEffect, useState, useMemo } from "react";
 import { useParams, useSearchParams, useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
@@ -21,7 +22,7 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { roadmapApi, topicApi } from "@/lib/api";
+import { roadmapApi, topicApi, contextApi } from "@/lib/api";
 import { dispatchProgressUpdate, subscribeToProgressUpdates } from "@/lib/learning-data";
 import {
   getRoadmapForCourseOrId,
@@ -40,8 +41,8 @@ function getUserPathsFromStorage(): { id: string; title: string; category?: stri
       const convs = JSON.parse(stored);
       if (Array.isArray(convs)) {
         return convs
-          .filter((c: any) => c && c.id && c.title)
-          .map((c: any) => ({
+          .filter((c: { id: string; title: string; category?: string }) => c && c.id && c.title)
+          .map((c: { id: string; title: string; category?: string }) => ({
             id: c.id,
             title: c.title,
             category: c.category || "AI Learning Path",
@@ -102,6 +103,7 @@ export default function RoadmapPage() {
   const [selectedPhaseIndex, setSelectedPhaseIndex] = useState(0);
   const [completedTopicIds, setCompletedTopicIds] = useState<Set<string>>(new Set());
   const [isLoading, setIsLoading] = useState(false);
+  const [isSavingProgress, setIsSavingProgress] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
 
   // Topic Question Modal State
@@ -118,6 +120,8 @@ export default function RoadmapPage() {
   // ─── 1. Load Course-Specific Roadmap & Completed Milestones ─────────────────
   useEffect(() => {
     if (!activeTargetId) {
+      // Reset the selected route when no external roadmap is available.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setRoadmap(null);
       return;
     }
@@ -151,7 +155,10 @@ export default function RoadmapPage() {
       const fetchRemoteRoadmap = async () => {
         try {
           setIsLoading(true);
-          const { data } = await roadmapApi.get(routeConvId);
+          const [{ data }, { data: contextData }] = await Promise.all([roadmapApi.get(routeConvId), contextApi.get(routeConvId)]);
+          const completed = contextData.context?.additionalContext?.completedTopicIds || [];
+          setCompletedTopicIds(new Set(completed));
+          localStorage.setItem(`completed_topics_${activeTargetId}`, JSON.stringify(completed));
           const rData = data.roadmap?.rawJson || data.roadmap;
           if (rData && rData.phases && rData.phases.length > 0) {
             setRoadmap(rData);
@@ -194,34 +201,23 @@ export default function RoadmapPage() {
   const connectorLineFillPercent = Math.min(100, Math.max(10, Math.round(avgPhaseCompletion * 100)));
 
   // ─── 3. Toggle Topic Milestone ──────────────────────────────────────────────
-  const toggleTopic = (topicId: string) => {
-    setCompletedTopicIds((prev) => {
-      const next = new Set(prev);
-      const willBeCompleted = !next.has(topicId);
-      if (next.has(topicId)) {
-        next.delete(topicId);
-      } else {
-        next.add(topicId);
-      }
-      // Save course-scoped storage
-      const storageKey = `completed_topics_${activeTargetId}`;
-      localStorage.setItem(storageKey, JSON.stringify(Array.from(next)));
-
-      // Also sync course slug / id aliases
+  const toggleTopic = async (topicId: string) => {
+    if (isSavingProgress) return;
+    const next = new Set(completedTopicIds);
+    const willBeCompleted = !next.has(topicId);
+    if (willBeCompleted) next.add(topicId); else next.delete(topicId);
+    setIsSavingProgress(true);
+    try {
+      if (routeConvId && !matchedCourse) await roadmapApi.saveProgress(routeConvId, [...next]);
+      setCompletedTopicIds(next);
+      localStorage.setItem('completed_topics_' + activeTargetId, JSON.stringify([...next]));
       if (matchedCourse) {
-        localStorage.setItem(`completed_topics_${matchedCourse.id}`, JSON.stringify(Array.from(next)));
-        localStorage.setItem(`completed_topics_${matchedCourse.slug}`, JSON.stringify(Array.from(next)));
+        localStorage.setItem('completed_topics_' + matchedCourse.id, JSON.stringify([...next]));
+        localStorage.setItem('completed_topics_' + matchedCourse.slug, JSON.stringify([...next]));
       }
-
-      dispatchProgressUpdate({
-        action: "roadmap_milestone_toggled",
-        courseId: activeTargetId,
-        topicId,
-        completed: willBeCompleted,
-      });
-
-      return next;
-    });
+      dispatchProgressUpdate({ action: "roadmap_milestone_toggled", courseId: activeTargetId, topicId, completed: willBeCompleted });
+    } catch { toast.error("Unable to save progress. Please retry."); }
+    finally { setIsSavingProgress(false); }
   };
 
   const phasesList = roadmap?.phases || [];
@@ -235,80 +231,31 @@ export default function RoadmapPage() {
 
   const handleAskQuestion = async () => {
     if (!activeQuestionTopic || !userQuestion.trim()) return;
+    if (!routeConvId || routeConvId.startsWith("course-")) { toast.error("Create a personalized learning path to ask the AI tutor about its topics."); return; }
     setIsAsking(true);
+    setAiAnswer(null);
     try {
-      if (routeConvId && !routeConvId.startsWith("course-") && !routeConvId.startsWith("conv-")) {
-        const { data } = await topicApi.askQuestion(
-          routeConvId,
-          activeQuestionTopic.topicId,
-          userQuestion
-        );
-        if (data?.answer) {
-          setAiAnswer(data.answer);
-          setIsAsking(false);
-          return;
-        }
-      }
-    } catch {
-      // offline
-    }
-
-    setTimeout(() => {
-      setAiAnswer(
-        `### Deep Dive: ${activeQuestionTopic.title}\n\n` +
-        `**1. Architectural Concept:**\n` +
-        `${activeQuestionTopic.description || "Core engineering pattern essential for production mastery."}\n\n` +
-        `**2. Implementation Best Practice:**\n` +
-        `Always decouple state from presentation, use strict typing, and test edge cases.\n\n` +
-        `**3. Practice Challenge:**\n` +
-        `Implement a minimal example demonstrating this pattern in your local workspace.`
-      );
-      setIsAsking(false);
-    }, 500);
+      const { data } = await topicApi.askQuestion(routeConvId, activeQuestionTopic.topicId, userQuestion);
+      setAiAnswer(data.answer);
+    } catch { toast.error("Unable to get an AI answer. Please retry."); }
+    finally { setIsAsking(false); }
   };
 
   const handleModifyRoadmap = async () => {
     if (!modifyPrompt.trim()) return;
+    if (!routeConvId || routeConvId.startsWith("course-")) { toast.error("Create a personalized learning path to customize it with AI."); return; }
     setIsSubmittingMod(true);
-
     try {
-      if (routeConvId && !routeConvId.startsWith("course-")) {
-        const { data } = await roadmapApi.generate(routeConvId, modifyPrompt);
-        if (data.roadmap?.rawJson) {
-          setRoadmap(data.roadmap.rawJson);
-          if (activeTargetId) {
-            localStorage.setItem(`roadmap_${activeTargetId}`, JSON.stringify(data.roadmap.rawJson));
-          }
-          setIsModifying(false);
-          setModifyPrompt("");
-          setIsSubmittingMod(false);
-          return;
-        }
-      }
-
-      // Offline local update: inject new requested milestone into selected phase
-      await new Promise((r) => setTimeout(r, 500));
-      if (roadmap && roadmap.phases && roadmap.phases.length > 0) {
-        const updated = { ...roadmap };
-        const targetPhase = updated.phases[safePhaseIndex] || updated.phases[0];
-        targetPhase.topics.push({
-          topicId: `custom-topic-${Date.now()}`,
-          title: modifyPrompt.trim(),
-          description: "Custom AI-tailored milestone added via roadmap modification.",
-          completed: false,
-        });
-        setRoadmap(updated);
-        if (activeTargetId) {
-          localStorage.setItem(`roadmap_${activeTargetId}`, JSON.stringify(updated));
-        }
-      }
+      const { data } = await roadmapApi.generate(routeConvId, modifyPrompt);
+      const updated = data.roadmap?.rawJson || data.roadmap;
+      if (!updated?.phases) throw new Error("No roadmap returned");
+      setRoadmap(updated);
+      localStorage.setItem('roadmap_' + activeTargetId, JSON.stringify(updated));
       setIsModifying(false);
       setModifyPrompt("");
-    } catch {
-      // ignore
-    } finally {
-      setIsSubmittingMod(false);
-    }
+      dispatchProgressUpdate({ action: "roadmap_updated", pathId: routeConvId });
+    } catch { toast.error("Unable to update your roadmap. Please retry."); }
+    finally { setIsSubmittingMod(false); }
   };
 
   const handleExportRoadmap = () => {

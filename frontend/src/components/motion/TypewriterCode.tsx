@@ -14,7 +14,7 @@ interface TypewriterCodeProps {
  * Shows a blinking cursor during typing, then stays fully revealed.
  * Falls back to static display when reduced motion is preferred.
  */
-export default function TypewriterCode({
+function AnimatedCode({
   code,
   speed = 25,
   className = "",
@@ -24,14 +24,7 @@ export default function TypewriterCode({
   const reduced = useReducedMotion();
   const [displayedLength, setDisplayedLength] = useState(0);
   const [showCursor, setShowCursor] = useState(true);
-  const [isDone, setIsDone] = useState(false);
-
-  // Reset when code changes (e.g. tab switch)
-  useEffect(() => {
-    setDisplayedLength(0);
-    setIsDone(false);
-    setShowCursor(true);
-  }, [code]);
+  const isDone = displayedLength >= code.length;
 
   // Typing effect
   useEffect(() => {
@@ -42,15 +35,12 @@ export default function TypewriterCode({
         setDisplayedLength((prev) => Math.min(prev + 1, code.length));
       }, speed);
       return () => clearTimeout(timer);
-    } else {
-      setIsDone(true);
     }
   }, [code, displayedLength, isInView, isDone, reduced, speed]);
 
   // Blinking cursor
   useEffect(() => {
     if (reduced || isDone) {
-      setShowCursor(false);
       return;
     }
     const blink = setInterval(() => {
@@ -82,4 +72,8 @@ export default function TypewriterCode({
       )}
     </pre>
   );
+}
+
+export default function TypewriterCode(props: TypewriterCodeProps) {
+  return <AnimatedCode key={props.code} {...props} />;
 }

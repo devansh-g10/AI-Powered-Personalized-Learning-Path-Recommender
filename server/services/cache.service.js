@@ -23,6 +23,7 @@ const TTL = {
  * App continues with PostgreSQL as fallback.
  */
 async function safeRedis(operation) {
+  if (!process.env.REDIS_URL || /\[|your[_-]/i.test(process.env.REDIS_URL)) return null;
   try {
     const redis = getRedisClient();
     return await operation(redis);

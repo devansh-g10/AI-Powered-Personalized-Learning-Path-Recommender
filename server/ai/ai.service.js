@@ -1,6 +1,6 @@
 import { HumanMessage, AIMessage } from "@langchain/core/messages";
 import { JsonOutputParser, StructuredOutputParser } from "@langchain/core/output_parsers";
-import llm from "./llm.js";
+import getLLM from "./llm.js";
 import {
   roadmapGenerationPrompt,
   topicExplanationPrompt,
@@ -139,7 +139,7 @@ export async function generateRoadmap(learningContext, previousMessages = []) {
     formatInstructions: formatParser.getFormatInstructions(),
   };
   const messages = await roadmapGenerationPrompt.formatMessages(promptInput);
-  const response = await llm.invoke(messages, {
+  const response = await getLLM().invoke(messages, {
     response_format: { type: "json_object" },
   });
   const result = await jsonParser.parse(response.text);
@@ -159,7 +159,7 @@ export async function generateRoadmapStream(learningContext, onChunk) {
     formatInstructions: formatParser.getFormatInstructions(),
   });
 
-  const stream = await llm.stream(messages, {
+  const stream = await getLLM().stream(messages, {
     response_format: { type: "json_object" },
   });
 
@@ -188,7 +188,7 @@ export async function generateRoadmapStream(learningContext, onChunk) {
  * @returns {string} AI response text
  */
 export async function askTopicQuestion(learningContext, roadmap, topic, question, previousMessages = []) {
-  const chain = topicExplanationPrompt.pipe(llm);
+  const chain = topicExplanationPrompt.pipe(getLLM());
   const ctx = normalizeLearningContext(learningContext);
 
   // Find the phase this topic belongs to
@@ -231,7 +231,7 @@ export async function continueConversation(message, learningContext, roadmap, pr
   // If the message is clearly a cross-questioning about the roadmap and roadmap exists,
   // use the cross-questioning prompt for better grounding
   if (roadmap && isRoadmapQuestion(message)) {
-    const chain = crossQuestioningPrompt.pipe(llm);
+    const chain = crossQuestioningPrompt.pipe(getLLM());
     const ctx = normalizeLearningContext(learningContext);
 
     return await chain.stream({
@@ -243,7 +243,7 @@ export async function continueConversation(message, learningContext, roadmap, pr
   }
 
   // General follow-up
-  const chain = followUpConversationPrompt.pipe(llm);
+  const chain = followUpConversationPrompt.pipe(getLLM());
   const ctx = normalizeLearningContext(learningContext);
 
   return await chain.stream({
@@ -285,7 +285,7 @@ export async function modifyRoadmap(
     formatInstructions: formatParser.getFormatInstructions(),
   };
   const messages = await roadmapModificationPrompt.formatMessages(promptInput);
-  const response = await llm.invoke(messages, {
+  const response = await getLLM().invoke(messages, {
     response_format: { type: "json_object" },
   });
   const result = await jsonParser.parse(response.text);

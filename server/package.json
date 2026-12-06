@@ -7,7 +7,9 @@
     "start": "node server.js",
     "dev": "nodemon server.js",
     "build": "prisma generate",
-    "postinstall": "prisma generate"
+    "postinstall": "prisma generate",
+    "test": "node --test tests/*.test.js",
+    "db:deploy": "prisma migrate deploy"
   },
   "keywords": [],
   "author": "",
@@ -38,5 +40,8 @@
   "devDependencies": {
     "@types/node": "^26.2.0",
     "prisma": "^7.9.1"
+  },
+  "engines": {
+    "node": ">=22.12.0"
   }
 }

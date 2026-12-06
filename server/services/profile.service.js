@@ -21,8 +21,10 @@ export const getUserProfile = async (supabaseUser) => {
       supabaseUser.user_metadata?.picture ||
       null;
 
-    profile = await prisma.profile.create({
-      data: { userId, fullName, avatarUrl },
+    profile = await prisma.profile.upsert({
+      where: { userId },
+      create: { userId, fullName, avatarUrl },
+      update: {},
     });
   }
 

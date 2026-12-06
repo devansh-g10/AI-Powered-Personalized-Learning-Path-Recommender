@@ -16,16 +16,15 @@ import {
   PanelLeftClose,
   PanelLeft,
 } from "lucide-react";
-import { messagesApi, conversationsApi } from "@/lib/api";
+import { messagesApi, conversationsApi, roadmapApi } from "@/lib/api";
 import {
   fetchLiveDashboardData,
   dispatchProgressUpdate,
   type LearningPathItem,
-  type SkillCompetency,
 } from "@/lib/learning-data";
 import MarkdownRenderer from "@/components/chat/MarkdownRenderer";
 import { type ChatSession } from "@/components/chat/TutorSessionsSidebar";
-import { generateContextualTutorResponse } from "@/lib/tutor-engine";
+import { toast } from "sonner";
 
 export interface MessageItem {
   id?: string;
@@ -48,7 +47,6 @@ export default function AssistantPage() {
   // ─── Live Learning Context State ──────────────────────────────────────────────
   const [activePath, setActivePath] = useState<LearningPathItem | null>(null);
   const [allPaths, setAllPaths] = useState<LearningPathItem[]>([]);
-  const [skillCompetencies, setSkillCompetencies] = useState<SkillCompetency[]>([]);
   const [activeTopic, setActiveTopic] = useState<string>(topicParam || "React 19 & Full-Stack Architecture");
 
   // ─── Chat & Sessions State ────────────────────────────────────────────────────
@@ -84,7 +82,6 @@ export default function AssistantPage() {
         // Fetch live dashboard & learning paths data
         const fullData = await fetchLiveDashboardData();
         setAllPaths(fullData.learningPaths);
-        setSkillCompetencies(fullData.skillCompetencies);
 
         // Determine active path
         let current: LearningPathItem | null = null;
@@ -103,7 +100,7 @@ export default function AssistantPage() {
                 category: parsedContext?.targetOutcome || "AI & Engineering",
                 status: "ACTIVE",
                 progress: 0,
-                totalTopics: parsedRoadmap?.phases?.flatMap((p: any) => p.topics)?.length || 5,
+                totalTopics: parsedRoadmap?.phases?.flatMap((p: { topics: unknown[] }) => p.topics)?.length || 5,
                 completedTopicsCount: 0,
                 currentMilestone: parsedRoadmap?.phases?.[0]?.topics?.[0]?.title || parsedRoadmap?.phases?.[0]?.title || "Getting Started",
                 currentPhaseTitle: parsedRoadmap?.phases?.[0]?.title || "Phase 1",
@@ -318,7 +315,7 @@ export default function AssistantPage() {
     }
 
     const tempUserMsg: MessageItem = {
-      id: `msg-${Date.now()}`,
+      id: `msg-${crypto.randomUUID()}`,
       role: "HUMAN",
       content: rawText,
       createdAt: new Date().toISOString(),
@@ -346,7 +343,7 @@ export default function AssistantPage() {
       }
     }
 
-    const aiMsgId = `ai-${Date.now()}`;
+    const aiMsgId = `ai-${crypto.randomUUID()}`;
 
     if (currentConvId && !currentConvId.startsWith("session-default")) {
       try {
@@ -383,36 +380,16 @@ export default function AssistantPage() {
           remoteSuccess = true;
         }
       } catch (err) {
-        console.warn("Backend AI streaming unavailable, falling back to dynamic contextual mentor engine.", err);
+        console.warn("AI request failed", err);
       }
     }
 
     if (!remoteSuccess) {
-      setTimeout(() => {
-        const tutorResult = generateContextualTutorResponse(
-          rawText,
-          activeTopic,
-          activePath,
-          skillCompetencies
-        );
-
-        const aiMsg: MessageItem = {
-          id: aiMsgId,
-          role: "AI",
-          content: tutorResult.content,
-          createdAt: new Date().toISOString(),
-          topicTag: activeTopic,
-          codeSnippet: tutorResult.codeSnippet,
-        };
-
-        const updatedWithAi = [...updatedWithUser, aiMsg];
-        setMessages(updatedWithAi);
-        persistMessages(updatedWithAi, currentConvId || "local-session");
-        setIsSending(false);
-      }, 350);
-    } else {
-      setIsSending(false);
+      setMessages(updatedWithUser);
+      setInputMessage(rawText);
+      toast.error("The AI tutor is unavailable. Your question is ready to retry.");
     }
+    setIsSending(false);
   };
 
   // ─── 6. Action Handlers ──────────────────────────────────────────────────────
@@ -422,24 +399,27 @@ export default function AssistantPage() {
     setTimeout(() => setCopiedMessageId(null), 2000);
   };
 
-  const handleMarkMilestoneUnderstood = (topicTitle: string) => {
+  const handleMarkMilestoneUnderstood = async (topicTitle: string) => {
     if (!activePath) return;
 
     const storageKey = `completed_topics_${activePath.id}`;
     const existing = JSON.parse(localStorage.getItem(storageKey) || "[]");
 
     const allTopics = activePath.roadmap?.phases?.flatMap((p) => p.topics) || [];
-    const matched = allTopics.find((t) => t.title.toLowerCase().includes(topicTitle.toLowerCase())) || allTopics[0];
+    const matched = allTopics.find((t) => t.title.toLowerCase().includes(topicTitle.toLowerCase()));
 
-    const topicId = matched?.topicId || `topic-${Date.now()}`;
+    if (!matched) { toast.error("Select a topic from your roadmap first."); return; }
+    const topicId = matched.topicId;
     if (!existing.includes(topicId)) {
       const updated = [...existing, topicId];
+      try { await roadmapApi.saveProgress(activePath.id, updated); }
+      catch { toast.error("Unable to save progress. Please retry."); return; }
       localStorage.setItem(storageKey, JSON.stringify(updated));
       dispatchProgressUpdate({ action: "mark_understood", pathId: activePath.id, topicId });
     }
 
     const confirmMsg: MessageItem = {
-      id: `ai-${Date.now()}`,
+      id: `ai-${crypto.randomUUID()}`,
       role: "AI",
       content: `**Milestone Verified: ${topicTitle}**\n\nProgress has been saved to your learning roadmap for **${activePath.title}**. You can track verified competencies in the **Skills** matrix or continue to your next phase.`,
       createdAt: new Date().toISOString(),
@@ -461,7 +441,8 @@ export default function AssistantPage() {
         newTitle = data.conversation?.title || newTitle;
       }
     } catch {
-      // Local fallback
+      toast.error("Unable to create a session. Please retry.");
+      return;
     }
 
     const newSession: ChatSession = {
@@ -500,7 +481,8 @@ export default function AssistantPage() {
     try {
       await conversationsApi.delete(sessionId);
     } catch {
-      // Local deletion
+      toast.error("Unable to delete this session. Please retry.");
+      return;
     }
 
     const filtered = sessions.filter((s) => s.id !== sessionId);
@@ -559,7 +541,7 @@ export default function AssistantPage() {
                   <button
                     type="button"
                     onClick={() => {
-                      if (!window.confirm("Clear all chat history?")) return;
+                      if (!window.confirm("Hide all sessions from this device?")) return;
                       setSessions([]);
                       setConversationId("");
                       setMessages([]);
@@ -567,7 +549,7 @@ export default function AssistantPage() {
                     }}
                     className="text-[10px] text-zinc-400 hover:text-red-500 transition-colors cursor-pointer border-0 bg-transparent font-normal normal-case"
                   >
-                    clear all
+                    hide recents
                   </button>
                 )}
               </div>

@@ -1,3 +1,4 @@
+interface StoredConversation { id: string; title: string; category?: string; createdAt?: string; updatedAt?: string; learningContext?: LearningPathItem["learningContext"] & { additionalContext?: { completedTopicIds?: string[] } }; roadmap?: RoadmapStructure & { rawJson?: RoadmapStructure } }
 import { conversationsApi } from "./api";
 
 // ─── Interfaces ───────────────────────────────────────────────────────────────
@@ -245,7 +246,7 @@ const PROGRESS_EVENT_NAME = "pathai_progress_updated";
 /**
  * Dispatch a live progress update event to all active components and browser tabs.
  */
-export function dispatchProgressUpdate(details?: Record<string, any>) {
+export function dispatchProgressUpdate(details?: Record<string, unknown>) {
   if (typeof window === "undefined") return;
   const timestamp = Date.now().toString();
   localStorage.setItem("pathai_last_progress_update", timestamp);
@@ -283,7 +284,7 @@ export function subscribeToProgressUpdates(callback: () => void): () => void {
 
 export async function fetchLiveDashboardData(): Promise<DashboardFullData> {
   // 1. Fetch conversations list from API or localStorage
-  let rawConversations: any[] = [];
+  let rawConversations: StoredConversation[] = [];
   try {
     const { data } = await conversationsApi.list();
     if (data?.conversations && data.conversations.length > 0) {
@@ -295,7 +296,7 @@ export async function fetchLiveDashboardData(): Promise<DashboardFullData> {
 
   // Check localStorage for local conversations
   const storedLocal = localStorage.getItem("local_conversations");
-  let localList: any[] = [];
+  let localList: StoredConversation[] = [];
   if (storedLocal) {
     try {
       localList = JSON.parse(storedLocal);
@@ -305,7 +306,7 @@ export async function fetchLiveDashboardData(): Promise<DashboardFullData> {
   }
 
   // Combine and deduplicate real user paths
-  const combinedMap = new Map<string, any>();
+  const combinedMap = new Map<string, StoredConversation>();
   for (const c of localList) {
     if (c && c.id) combinedMap.set(c.id, c);
   }
@@ -377,32 +378,12 @@ export async function fetchLiveDashboardData(): Promise<DashboardFullData> {
     if (!roadmapData && raw.roadmap) {
       roadmapData = raw.roadmap.rawJson || raw.roadmap;
     }
-    // Fallback basic structure if custom path without cached roadmap
-    if (!roadmapData || !roadmapData.phases || roadmapData.phases.length === 0) {
-      roadmapData = {
-        objective: raw.title || "Custom Learning Journey",
-        phases: [
-          {
-            phaseId: "p1",
-            title: "Core Fundamentals & Architecture",
-            topics: [
-              { topicId: `${pathId}-t1`, title: "Foundations & Syntax", estimatedHours: 3 },
-              { topicId: `${pathId}-t2`, title: "Core Design Patterns", estimatedHours: 4 },
-              { topicId: `${pathId}-t3`, title: "Testing & Best Practices", estimatedHours: 4 },
-            ],
-          },
-          {
-            phaseId: "p2",
-            title: "Advanced Implementation & Capstone",
-            topics: [
-              { topicId: `${pathId}-t4`, title: "Scalable Architecture", estimatedHours: 5 },
-              { topicId: `${pathId}-t5`, title: "Production Deployment", estimatedHours: 6 },
-            ],
-          },
-        ],
-      };
-    }
+    // A conversation without a generated roadmap has no learning milestones yet.
+    if (!roadmapData?.phases) roadmapData = { objective: raw.title || "Learning journey", phases: [] };
 
+    if (Array.isArray(raw.learningContext?.additionalContext?.completedTopicIds)) {
+      localStorage.setItem(`completed_topics_${pathId}`, JSON.stringify(raw.learningContext.additionalContext.completedTopicIds));
+    }
     // Retrieve completed topics set (ONLY from actual user toggles)
     let completedSet = new Set<string>();
     const savedCompleted = localStorage.getItem(`completed_topics_${pathId}`);

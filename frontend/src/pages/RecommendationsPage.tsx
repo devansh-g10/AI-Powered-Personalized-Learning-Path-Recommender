@@ -112,7 +112,7 @@ export default function RecommendationsPage() {
 
   const [completedTopicIds, setCompletedTopicIds] = useState<Set<string>>(new Set());
   const [weekOffset, setWeekOffset] = useState<number>(0);
-  const [selectedDayKey, setSelectedDayKey] = useState<string>("mon");
+  const [selectedDayKey, setSelectedDayKey] = useState<string>(() => computeCurrentWeekDates().days.find(d => d.isToday)?.dayKey || "mon");
   const [viewMode, setViewMode] = useState<"focused" | "grid">("focused");
 
   // ─── Resolve Active Course ──────────────────────────────────────────────────
@@ -134,6 +134,8 @@ export default function RecommendationsPage() {
   }, [activeCourse]);
 
   useEffect(() => {
+    // Read the external storage snapshot when the selected course changes.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     loadCompletions();
     const unsubscribe = subscribeToProgressUpdates(() => {
       loadCompletions();
@@ -153,14 +155,6 @@ export default function RecommendationsPage() {
   const { days: calendarDays } = useMemo(() => {
     return computeCurrentWeekDates(weekOffset);
   }, [weekOffset]);
-
-  // Set default selected day key to TODAY on load
-  useEffect(() => {
-    const today = calendarDays.find((d) => d.isToday);
-    if (today && weekOffset === 0) {
-      setSelectedDayKey(today.dayKey);
-    }
-  }, [calendarDays, weekOffset]);
 
   // Generate course modules schedule
   const allCourseModules = useMemo(() => {
@@ -209,7 +203,7 @@ export default function RecommendationsPage() {
 
     // Map modules into days (Mon-Sun)
     return calendarDays.map((day, dayIdx) => {
-      const dayModules: CourseModuleItem[] = [];
+      const dayModules: (CourseModuleItem & { stageTitle?: string })[] = [];
 
       if (weekModules.length > 0) {
         if (weekModules.length <= 7) {
@@ -254,7 +248,7 @@ export default function RecommendationsPage() {
         return {
           id: mod.id,
           moduleId: mod.id,
-          stageTitle: (mod as any).stageTitle || activeCourse.stages[0]?.title || "Fundamentals",
+          stageTitle: mod.stageTitle || activeCourse.stages[0]?.title || "Fundamentals",
           title: mod.title,
           durationLabel: mod.duration || "1.5 hrs",
           durationHours: parsedHours,
@@ -275,17 +269,18 @@ export default function RecommendationsPage() {
   }, [allCourseModules, activeCourse, currentWeekNumber, calendarDays, completedTopicIds]);
 
   // Real Streak Calculation (Based purely on real completions)
+  const [todayTimestamp] = useState(() => Date.now());
   const realStreak = useMemo(() => {
     if (completedCourseModulesCount === 0) return 0;
     const lastUpdate = localStorage.getItem("pathai_last_progress_update");
     if (!lastUpdate) return 1;
     const daysSince = Math.floor(
-      (Date.now() - parseInt(lastUpdate, 10)) / (1000 * 60 * 60 * 24)
+      (todayTimestamp - parseInt(lastUpdate, 10)) / (1000 * 60 * 60 * 24)
     );
     if (daysSince === 0) return Math.min(completedCourseModulesCount, 3);
     if (daysSince === 1) return Math.min(completedCourseModulesCount, 2);
     return 0;
-  }, [completedCourseModulesCount]);
+  }, [completedCourseModulesCount, todayTimestamp]);
 
   // ─── Interactive Completion Toggle ──────────────────────────────────────────
   const toggleSessionDone = (sessionId: string) => {
@@ -301,7 +296,6 @@ export default function RecommendationsPage() {
       localStorage.setItem(`completed_topics_${activeCourse.id}`, JSON.stringify(Array.from(next)));
       localStorage.setItem(`completed_topics_${activeCourse.slug}`, JSON.stringify(Array.from(next)));
     }
-    localStorage.setItem("pathai_last_progress_update", Date.now().toString());
 
     dispatchProgressUpdate({
       action: "study_session_toggled",

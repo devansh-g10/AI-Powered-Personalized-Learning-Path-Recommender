@@ -11,21 +11,10 @@ const authMiddleware = async (req, res, next) => {
     return res.status(401).json({ message: "Unauthorized: No token provided" });
   }
 
-  const token = authHeader.split(" ")[1];
+  const token = authHeader.slice(7).trim();
 
-  // 1. Support demo / guest sessions seamlessly
-  if (
-    token.startsWith("demo-") ||
-    token === "demo-jwt-token" ||
-    token.startsWith("token-")
-  ) {
-    req.user = {
-      id: "demo-user-101",
-      email: "learner@pathai.dev",
-      app_metadata: { provider: "email" },
-      user_metadata: { fullName: "Alex Rivera" },
-    };
-    return next();
+  if (!token || token.split(".").length !== 3) {
+    return res.status(401).json({ message: "Unauthorized: Invalid token" });
   }
 
   // 2. Verify Supabase JWT token

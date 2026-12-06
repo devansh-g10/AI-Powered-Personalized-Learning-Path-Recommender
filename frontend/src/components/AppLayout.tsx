@@ -1,3 +1,4 @@
+import { toast } from "sonner";
 import { useState, useEffect, useRef } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
@@ -27,29 +28,7 @@ const navItems = [
   { label: "Assistant", path: "/assistant" },
 ];
 
-const demoNotifications = [
-  {
-    id: "n1",
-    title: "Milestone Verified",
-    desc: "You completed 'Semantic HTML & CSS Layouts'. Verified badge unlocked in Skills!",
-    time: "10m ago",
-    unread: true,
-  },
-  {
-    id: "n2",
-    title: "AI Curriculum Insight",
-    desc: "Based on your velocity, you can complete the Core React stage 3 days ahead of schedule.",
-    time: "2h ago",
-    unread: true,
-  },
-  {
-    id: "n3",
-    title: "14-Day Streak!",
-    desc: "Keep up the momentum. 2 more days to reach the 16-Day Streak achievement.",
-    time: "1d ago",
-    unread: false,
-  },
-];
+const demoNotifications: { id: string; title: string; desc: string; time: string; unread: boolean }[] = [];
 
 export default function AppLayout() {
   const { user, isAuthenticated, logout, updateUserProfile } = useAuth();
@@ -74,17 +53,9 @@ export default function AppLayout() {
 
   // Profile Edit State
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [editName, setEditName] = useState(user?.fullName || "Alex Rivera");
-  const [editBio, setEditBio] = useState(user?.bio || "Aspiring Full-Stack & AI Engineer");
+  const [editName, setEditName] = useState(user?.fullName || "");
+  const [editBio, setEditBio] = useState(user?.bio || "");
   const [editAvatar, setEditAvatar] = useState<string>(user?.avatarUrl || "");
-
-  useEffect(() => {
-    if (user) {
-      if (user.fullName) setEditName(user.fullName);
-      if (user.bio) setEditBio(user.bio);
-      setEditAvatar(user.avatarUrl || "");
-    }
-  }, [user, profileModalOpen]);
 
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -123,10 +94,12 @@ export default function AppLayout() {
     navigate("/login");
   };
 
-  const handleSaveProfile = (e: React.FormEvent) => {
+  const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    updateUserProfile({ fullName: editName, bio: editBio, avatarUrl: editAvatar });
-    setProfileModalOpen(false);
+    try {
+      await updateUserProfile({ fullName: editName, bio: editBio, avatarUrl: editAvatar });
+      setProfileModalOpen(false);
+    } catch { toast.error("Unable to save profile. Please retry."); }
   };
 
   const unreadCount = notifications.filter((n) => n.unread).length;
@@ -289,7 +262,7 @@ export default function AppLayout() {
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => setProfileModalOpen(true)}
+                onClick={() => { setEditName(user?.fullName || ""); setEditBio(user?.bio || ""); setEditAvatar(user?.avatarUrl || ""); setProfileModalOpen(true); }}
                 className="bg-transparent border-0 p-0 cursor-pointer flex items-center"
               >
                 <Avatar className="size-9 ring-2 ring-[#2b7fff]/20 hover:ring-[#2b7fff]/50 transition-all">

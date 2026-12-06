@@ -731,7 +731,7 @@ export function getRoadmapForCourseOrId(idOrSlug?: string): CourseRoadmapData {
         if (Array.isArray(convList) && convList.length > 0) {
           // Find matching conversation or pick first if target is generic/default
           const matchedConv = target && target !== "default-roadmap"
-            ? convList.find((c: any) => c.id === target || c.title?.toLowerCase() === target.toLowerCase())
+            ? convList.find((c: { id: string; title?: string }) => c.id === target || c.title?.toLowerCase() === target.toLowerCase())
             : convList[0];
 
           if (matchedConv && matchedConv.roadmap && matchedConv.roadmap.phases && matchedConv.roadmap.phases.length > 0) {

@@ -1,61 +1,16 @@
 import "dotenv/config";
-import express from "express";
-import cors from "cors";
-import authRoutes from "./routes/auth.routes.js";
-import profileRoutes from "./routes/profile.routes.js";
-import aiRoutes from "./ai/ai.routes.js";
+import app from "./app.js";
+import prisma from "./configs/prisma.js";
 import { closeRedis } from "./configs/redis.js";
 import { closePersistenceQueue } from "./configs/bullmq.js";
 import { startPersistenceWorker, stopPersistenceWorker } from "./workers/persistence.worker.js";
-
-const app = express();
 const PORT = process.env.PORT || 4000;
-const allowedOrigins = [
-  "http://localhost:5173",
-  "http://localhost:3000",
-  "https://ai-powered-personalized-learning-pa-lilac.vercel.app",
-  process.env.CLIENT_URL,
-  process.env.FRONTEND_URL,
-].filter(Boolean);
-
-app.use(
-  cors({
-    origin: (origin, callback) => {
-      // Allow requests with no origin (like mobile apps, curl, or same-origin requests)
-      if (!origin) return callback(null, true);
-      if (
-        allowedOrigins.includes(origin) ||
-        allowedOrigins.some((allowed) => origin.startsWith(allowed)) ||
-        process.env.NODE_ENV !== "production"
-      ) {
-        return callback(null, true);
-      }
-      // In production, also allow vercel / netlify preview deployments if needed
-      return callback(null, true);
-    },
-    credentials: true,
-    methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
-    allowedHeaders: ["Content-Type", "Authorization"],
-  })
-);
-app.use(express.json());
-
-// Health check
-app.get("/", (req, res) => {
-  res.send("Server is healthy ❤️");
-});
-
-// API Routes
-app.use("/api/auth", authRoutes);
-app.use("/api/profile", profileRoutes);
-app.use("/api/ai", aiRoutes);
-
 // Start server
 const server = app.listen(PORT, () => {
   console.log(`Server is running on http://localhost:${PORT}`);
 
   // Start the BullMQ persistence worker (embedded mode)
-  startPersistenceWorker();
+  if (process.env.PERSISTENCE_MODE === "queue") startPersistenceWorker();
 });
 
 // ─── Graceful shutdown ────────────────────────────────────────────────────────
@@ -68,6 +23,7 @@ async function shutdown(signal) {
       await stopPersistenceWorker();
       await closePersistenceQueue();
       await closeRedis();
+      await prisma.$disconnect();
       console.log("✅ Graceful shutdown complete.");
       process.exit(0);
     } catch (err) {

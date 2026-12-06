@@ -16,7 +16,7 @@ import { createBullMQConnection, closeRedis } from "../configs/redis.js";
 import { PERSISTENCE_QUEUE } from "../configs/bullmq.js";
 import { saveMessages, touchConversation, saveRoadmap } from "../services/conversation.service.js";
 import {
-  appendMessageToCache,
+  invalidateConversationCache,
   setCachedRoadmap,
 } from "../services/cache.service.js";
 
@@ -79,11 +79,7 @@ export function startPersistenceWorker() {
       }
 
       // ── Step 4: Update Redis message cache ───────────────────────────────────
-      await appendMessageToCache(
-        conversationId,
-        { role: "HUMAN", content: humanMessage.content, createdAt: humanMessage.createdAt },
-        { role: "AI", content: aiMessage.content, createdAt: aiMessage.createdAt }
-      );
+      await invalidateConversationCache(conversationId);
 
       console.log(`[Worker] ✅ Job ${job.id} completed for conversation ${conversationId}`);
     },

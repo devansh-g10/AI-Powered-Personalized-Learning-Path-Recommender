@@ -125,6 +125,7 @@ export const getMessagesHandler = async (req, res) => {
     const userId = req.user.id;
     const { conversationId } = req.params;
 
+    await getConversationById(conversationId, userId);
     // Try Redis first
     const cached = await getCachedMessages(conversationId);
     if (cached) {
@@ -164,7 +165,7 @@ export const sendMessageHandler = async (req, res) => {
     const { conversationId } = req.params;
     const { message } = req.body;
 
-    if (!message?.trim()) {
+    if (typeof message !== "string" || !message.trim() || message.length > 20000) {
       return res.status(400).json({ message: "Message content is required" });
     }
 
@@ -175,12 +176,7 @@ export const sendMessageHandler = async (req, res) => {
       conversation = await createConversation(userId, "Mentorship Session");
       actualConvId = conversation.id;
     } else {
-      try {
-        conversation = await getConversationById(conversationId, userId);
-      } catch {
-        conversation = await createConversation(userId, "Mentorship Session");
-        actualConvId = conversation.id;
-      }
+      conversation = await getConversationById(conversationId, userId);
     }
 
     // ── Step 2: Load message history (Redis → DB) ────────────────────────────
@@ -243,9 +239,6 @@ export const sendMessageHandler = async (req, res) => {
         }
       }
 
-      // End stream
-      res.write(`data: ${JSON.stringify({ type: "done" })}\n\n`);
-      res.end();
 
       // ── Step 9: Enqueue persistence (async, after response sent) ──────────────
       await enqueuePersistenceJob({
@@ -263,6 +256,8 @@ export const sendMessageHandler = async (req, res) => {
           createdAt: new Date().toISOString(),
         },
       });
+      res.write(`data: ${JSON.stringify({ type: "done" })}\n\n`);
+      res.end();
     } else {
       // JSON response mode (collect full stream)
       let fullResponse = "";
@@ -302,7 +297,10 @@ export const sendMessageHandler = async (req, res) => {
     if (err.message === "Conversation not found")
       return res.status(404).json({ message: "Conversation not found" });
     console.error("sendMessage error:", err.message);
-    // Only send error if response hasn't been sent yet
+    if (res.headersSent && !res.writableEnded) {
+      res.write(`data: ${JSON.stringify({ type: "error", message: "Unable to complete and save your response. Please retry." })}\n\n`);
+      return res.end();
+    }
     if (!res.headersSent) {
       return res.status(503).json({ message: "AI service temporarily unavailable" });
     }
@@ -378,6 +376,7 @@ export const getLearningContextHandler = async (req, res) => {
     const userId = req.user.id;
     const { conversationId } = req.params;
 
+    await getConversationById(conversationId, userId);
     // Try cache first
     const cached = await getCachedLearningContext(conversationId);
     if (cached) return res.status(200).json({ context: cached });
@@ -392,6 +391,7 @@ export const getLearningContextHandler = async (req, res) => {
     return res.status(200).json({ context });
   } catch (err) {
     if (err.message === "Forbidden") return res.status(403).json({ message: "Forbidden" });
+    if (err.message === "Conversation not found") return res.status(404).json({ message: "Conversation not found" });
     console.error("getLearningContext error:", err.message);
     return res.status(500).json({ message: "Failed to fetch learning context" });
   }
@@ -599,12 +599,7 @@ export const getRoadmapHandler = async (req, res) => {
     const userId = req.user.id;
     const { conversationId } = req.params;
 
-    // Try cache first
-    const cachedRoadmap = await getCachedRoadmap(conversationId);
-    if (cachedRoadmap) {
-      return res.status(200).json({ roadmap: cachedRoadmap, source: "cache" });
-    }
-
+    await getConversationById(conversationId, userId);
     const roadmap = await getRoadmap(conversationId, userId);
 
     if (!roadmap) {
@@ -616,6 +611,7 @@ export const getRoadmapHandler = async (req, res) => {
     return res.status(200).json({ roadmap, source: "database" });
   } catch (err) {
     if (err.message === "Forbidden") return res.status(403).json({ message: "Forbidden" });
+    if (err.message === "Conversation not found") return res.status(404).json({ message: "Conversation not found" });
     console.error("getRoadmap error:", err.message);
     return res.status(500).json({ message: "Failed to fetch roadmap" });
   }
@@ -635,7 +631,7 @@ export const askTopicQuestionHandler = async (req, res) => {
     const { conversationId, topicId } = req.params;
     const { question } = req.body;
 
-    if (!question?.trim()) {
+    if (typeof question !== "string" || !question.trim() || question.length > 20000) {
       return res.status(400).json({ message: "Question is required" });
     }
 
@@ -673,14 +669,6 @@ export const askTopicQuestionHandler = async (req, res) => {
       previousMessages
     );
 
-    // Return response immediately
-    res.status(200).json({
-      answer: aiResponse,
-      topicId,
-      topicTitle: topic.title,
-      conversationId,
-    });
-
     // Persist the exchange asynchronously
     const { humanMessageId, aiMessageId } = createMessageIds();
     await enqueuePersistenceJob({
@@ -699,6 +687,14 @@ export const askTopicQuestionHandler = async (req, res) => {
         createdAt: new Date().toISOString(),
       },
     });
+    // Confirm persistence before reporting success
+    res.status(200).json({
+      answer: aiResponse,
+      topicId,
+      topicTitle: topic.title,
+      conversationId,
+    });
+
   } catch (err) {
     if (err.message === "Forbidden") return res.status(403).json({ message: "Forbidden" });
     if (err.message === "Conversation not found")

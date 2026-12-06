@@ -30,7 +30,8 @@ export async function getConversations(userId) {
       updatedAt: true,
       _count: { select: { messages: true } },
       // Include whether roadmap exists
-      roadmap: { select: { id: true, version: true, objective: true } },
+      roadmap: { select: { id: true, version: true, objective: true, rawJson: true } },
+      learningContext: true,
     },
   });
 }

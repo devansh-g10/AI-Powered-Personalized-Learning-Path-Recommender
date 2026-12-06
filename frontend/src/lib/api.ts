@@ -5,7 +5,7 @@ const getApiBaseUrl = (): string => {
     import.meta.env.VITE_API_URL ||
     import.meta.env.VITE_BACKEND_URL ||
     import.meta.env.VITE_SERVER_URL ||
-    "https://ai-powered-personalized-learning-path-iytr.onrender.com/api";
+    "/api";
 
   const trimmed = envUrl.trim().replace(/\/+$/, "");
   return trimmed.endsWith("/api") ? trimmed : `${trimmed}/api`;
@@ -35,34 +35,36 @@ api.interceptors.request.use((config) => {
 });
 
 // ─── Response interceptor: handle 401 ─────────────────────────────────────────
-api.interceptors.response.use(
-  (res) => res,
-  (error) => {
-    if (error.response?.status === 401) {
-      // Only force-redirect if the user has a real stored session (expired token).
-      // Guest/demo users or unauthenticated requests should NOT be redirected.
-      const storedSession = localStorage.getItem("session");
-      if (storedSession) {
-        try {
-          const parsed = JSON.parse(storedSession);
-          // Don't redirect demo users
-          if (parsed.access_token && !parsed.access_token.startsWith("demo-") && !parsed.access_token.startsWith("token-")) {
-            localStorage.removeItem("session");
-            localStorage.removeItem("user");
-            if (window.location.pathname !== "/login") {
-              window.location.href = "/login";
-            }
-          }
-        } catch {
-          // ignore
-        }
-      }
-    }
-    return Promise.reject(error);
+let refreshPromise: Promise<string> | null = null;
+async function refreshAccessToken(): Promise<string> {
+  if (!refreshPromise) {
+    refreshPromise = (async () => {
+      const saved = JSON.parse(localStorage.getItem("session") || "null");
+      if (!saved?.refresh_token) throw new Error("Please sign in again");
+      const { data } = await axios.post(API_BASE_URL + "/auth/refresh", { refreshToken: saved.refresh_token });
+      // A response from a previous login must not restore a logged-out session.
+      if (localStorage.getItem("session") !== JSON.stringify(saved)) throw new Error("Session changed");
+      localStorage.setItem("session", JSON.stringify(data.session));
+      return data.session.access_token;
+    })().finally(() => { refreshPromise = null; });
   }
-);
-
-// ─── Auth API ─────────────────────────────────────────────────────────────────
+  return refreshPromise;
+}
+api.interceptors.response.use(res => res, async error => {
+  const config = error.config;
+  if (error.response?.status === 401 && config && !config._retried && !config.url?.startsWith("/auth/")) {
+    config._retried = true;
+    try {
+      config.headers.Authorization = 'Bearer ' + await refreshAccessToken();
+      return api(config);
+    } catch {
+      localStorage.removeItem("session");
+      localStorage.removeItem("user");
+      window.dispatchEvent(new Event("auth-expired"));
+    }
+  }
+  return Promise.reject(error);
+});
 
 export const authApi = {
   register: (data: { fullName: string; email: string; password: string }) =>
@@ -92,6 +94,7 @@ export const authApi = {
 
 export const profileApi = {
   getMe: () => api.get("/profile/me"),
+  update: (data: { fullName?: string; bio?: string | null; avatarUrl?: string | null }) => api.patch("/profile/me", data),
 };
 
 // ─── Conversations API ────────────────────────────────────────────────────────
@@ -134,20 +137,22 @@ export const messagesApi = {
       }
     }
 
-    const response = await fetch(
+    const sendRequest = (accessToken: string) => fetch(
       `${API_BASE_URL}/ai/conversations/${conversationId}/messages`,
       {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           Accept: "text/event-stream",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
         },
         body: JSON.stringify({ message }),
         signal,
       }
     );
 
+    let response = await sendRequest(token);
+    if (response.status === 401) response = await sendRequest(await refreshAccessToken());
     if (!response.ok) {
       const errJson = await response.json().catch(() => ({}));
       throw new Error(errJson.message || `Request failed with status ${response.status}`);
@@ -159,38 +164,31 @@ export const messagesApi = {
 
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
-    let accumulated = "";
-    let messageId = "";
-    let buffer = "";
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n");
-      buffer = lines.pop() || "";
-
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed || !trimmed.startsWith("data:")) continue;
-        const dataStr = trimmed.slice(5).trim();
-        if (!dataStr) continue;
-
-        try {
-          const parsed = JSON.parse(dataStr);
-          if (parsed.type === "metadata" && parsed.messageId) {
-            messageId = parsed.messageId;
-          } else if (parsed.type === "chunk" && parsed.content) {
+    let accumulated = "", messageId = "", buffer = "";
+    let complete = false;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = done ? "" : lines.pop() || "";
+        for (const line of lines) {
+          if (!line.trim().startsWith("data:")) continue;
+          const parsed = JSON.parse(line.trim().slice(5).trim());
+          if (parsed.type === "error") throw new Error(parsed.message || "AI request failed");
+          if (parsed.type === "metadata") messageId = parsed.messageId || "";
+          if (parsed.type === "chunk" && parsed.content) {
             accumulated += parsed.content;
             onChunk(accumulated, parsed.content);
-          } else if (parsed.type === "done") {
-            // Done
           }
-        } catch {
-          // ignore parse errors on individual SSE frames
+          if (parsed.type === "done") complete = true;
         }
+        if (done) break;
       }
+      if (!complete) throw new Error("Response interrupted. Please retry.");
+    } finally {
+      await reader.cancel().catch(() => {});
+      reader.releaseLock();
     }
 
     return { message: accumulated, messageId };
@@ -223,6 +221,7 @@ export const contextApi = {
 // ─── Roadmap API ──────────────────────────────────────────────────────────────
 
 export const roadmapApi = {
+  saveProgress: (id: string, completedTopicIds: string[]) => api.put(`/ai/conversations/${id}/progress`, { completedTopicIds }),
   generate: (conversationId: string, modificationRequest?: string) =>
     api.post(`/ai/conversations/${conversationId}/roadmap`, {
       ...(modificationRequest ? { modificationRequest } : {}),

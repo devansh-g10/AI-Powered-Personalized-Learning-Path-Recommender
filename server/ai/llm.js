@@ -6,8 +6,8 @@ let llmInstance = null;
 export function getLLM() {
   if (!llmInstance) {
     const apiKey = process.env.MISTRAL_API_KEY;
-    if (!apiKey) {
-      console.warn("⚠️  MISTRAL_API_KEY is not configured in .env. AI generation will use structured fallbacks.");
+    if (!apiKey || /your[_-]|dummy-key/i.test(apiKey)) {
+      throw new Error("MISTRAL_API_KEY is not configured");
     }
     llmInstance = new ChatMistralAI({
       apiKey: apiKey || "dummy-key",
@@ -19,5 +19,4 @@ export function getLLM() {
   return llmInstance;
 }
 
-const llm = getLLM();
-export default llm;
+export default getLLM;
